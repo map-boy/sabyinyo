@@ -1,0 +1,17 @@
+# Rules index. Edit this file to turn rules on/off, reorder them, or move the gates.
+# After ANY edit under rules/: python tools/build_rules.py build
+version: 1
+
+# Rule ids listed here are ignored everywhere (training filter, prompt, eval).
+disabled: []
+
+# Override a rule's priority without editing its file. Higher = more important.
+# Example:  priority_overrides: { python-type-hints: 80 }
+priority_overrides: {}
+
+# Gates a run must pass before it counts as "done". Opus must not edit these.
+gates:
+  loss_must_be_finite: true
+  hard_rule_violations_max: 0
+  python_parse_rate_min: 0.95
+  behavior_cases_pass_min: 0.90

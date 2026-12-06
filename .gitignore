@@ -10,3 +10,11 @@ venv/
 # it must never be staged by a broad `git add`.
 hf-secret/
 kaggle_output*/
+
+# added by repo-prep
+recon/
+backups/
+archive/
+.ruff_cache/
+$PROFILE.txt
+*.log

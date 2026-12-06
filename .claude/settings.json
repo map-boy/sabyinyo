@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./hf-secret/**)",
+      "Read(./**/hf_token_write.txt)"
+    ]
+  }
+}

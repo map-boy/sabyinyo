@@ -1,0 +1,17 @@
+# Copy to rules/<style|safety|stack|eval>/<id>.yaml, then: python tools/build_rules.py build
+id: my-rule-id
+enabled: true
+severity: soft        # hard = sample dropped from training AND fails eval; soft = counted and reported
+priority: 50          # 0-100; higher wins on conflict and comes first in the prompt
+applies_to: [python]  # python | typescript | bash | any
+statement: >-
+  One plain-English sentence the model must follow.
+check:
+  type: none          # none | regex_forbid | regex_require | python_syntax | max_lines
+  # pattern: |-
+  #   regex here (matched per line, multiline)
+  # value: 40         # for max_lines
+good: |-
+  example of compliant output
+bad: |-
+  example of violating output

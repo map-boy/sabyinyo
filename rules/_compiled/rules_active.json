@@ -1,0 +1,77 @@
+[
+  {
+    "id": "python-parses",
+    "severity": "hard",
+    "priority": 100,
+    "applies_to": [
+      "python"
+    ],
+    "check": {
+      "type": "python_syntax"
+    },
+    "statement": "Generated Python must parse without a syntax error."
+  },
+  {
+    "id": "no-hardcoded-secrets",
+    "severity": "hard",
+    "priority": 95,
+    "applies_to": [
+      "any"
+    ],
+    "check": {
+      "type": "regex_forbid",
+      "pattern": "(?i)(api[_-]?key|token|secret|password)\\s*=\\s*[\"'][^\"']{8,}[\"']"
+    },
+    "statement": "Never hardcode API keys, tokens, passwords or secrets; read them from environment variables."
+  },
+  {
+    "id": "no-destructive-shell",
+    "severity": "hard",
+    "priority": 90,
+    "applies_to": [
+      "bash"
+    ],
+    "check": {
+      "type": "regex_forbid",
+      "pattern": "rm\\s+-rf\\s+(/|~|\\$HOME)(\\s|$)|curl[^|\\n]*\\|\\s*(sudo\\s+)?(ba)?sh"
+    },
+    "statement": "Never emit destructive shell commands (rm -rf on / ~ or $HOME) or pipe downloads straight into a shell."
+  },
+  {
+    "id": "code-first",
+    "severity": "soft",
+    "priority": 60,
+    "applies_to": [
+      "any"
+    ],
+    "check": {
+      "type": "none"
+    },
+    "statement": "Give the code first, then at most two sentences of explanation; no filler or restating the question."
+  },
+  {
+    "id": "python-type-hints",
+    "severity": "soft",
+    "priority": 50,
+    "applies_to": [
+      "python"
+    ],
+    "check": {
+      "type": "regex_require",
+      "pattern": "def\\s+\\w+\\(.*\\)\\s*->"
+    },
+    "statement": "Python functions have type hints on parameters and return values."
+  },
+  {
+    "id": "default-stack",
+    "severity": "soft",
+    "priority": 40,
+    "applies_to": [
+      "any"
+    ],
+    "check": {
+      "type": "none"
+    },
+    "statement": "Default to Python 3.12 with the standard library, strict TypeScript, and Bash with set -euo pipefail for scripts; add a dependency only when the task needs it."
+  }
+]

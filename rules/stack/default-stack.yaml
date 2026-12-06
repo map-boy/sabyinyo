@@ -1,0 +1,10 @@
+# EDIT ME: this is where you say which languages/stacks the model should produce.
+id: default-stack
+enabled: true
+severity: soft
+priority: 40
+applies_to: [any]
+statement: >-
+  Default to Python 3.12 with the standard library, strict TypeScript, and Bash with set -euo pipefail for scripts; add a dependency only when the task needs it.
+check:
+  type: none

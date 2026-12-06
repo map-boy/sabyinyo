@@ -1,116 +1,141 @@
 # sabyinyo
 
-Training a code generation model from scratch - and via fine-tuning an open base model - for Python, TypeScript, Bash, and English.
+Code-generation model (Python, TypeScript, Bash, English) by Mugisha Alain Paisible (Gold) - VAF UBWENGE TECH.
+Active path: LoRA fine-tune of `Qwen/Qwen2.5-Coder-1.5B` on Kaggle (Path C). From-scratch pretraining (Path A, 125M) is a learning side-track.
 
-Built by Mugisha Alain Paisible (Gold) - VAF UBWENGE TECH.
-
-## What this is
-
-An end-to-end pipeline covering the full path from raw data to a deployable coding assistant:
-
-1. Data collection and cleaning (Python/TypeScript/Bash + docs/Q&A)
-2. Tokenizer training (BPE, code-aware)
-3. Model architecture (decoder-only transformer: RoPE, RMSNorm, SwiGLU, GQA)
-4. Pretraining
-5. Supervised fine-tuning (instruction following)
-6. Preference alignment (DPO)
-7. Evaluation (HumanEval-style, TypeScript, Bash)
-8. Serving (vLLM OpenAI-compatible endpoint)
-
-Two paths are supported, per the project plan:
-- Path A - full pretrain from zero: learning milestone, small model (125M params), run on a single rented GPU.
-- Path C - fine-tune an open base model: the model actually used day to day, via LoRA/QLoRA on top of an existing open code model.
-
-## Structure
-
-- configs/    tokenizer, model, and training configs
-- data/       raw/processed data and collection/cleaning scripts
-- tokenizer/  BPE tokenizer training
-- model/      transformer architecture (architecture.py, layers.py, checkpoint_utils.py)
-- training/   pretrain.py, finetune.py (Path C LoRA/QLoRA), checkpointing.py, launch.py, dpo.py
-- eval/       evaluation harness + diagnostics, behaviour/spec suite, HumanEval-style runner, smoke test
-- inference/  generate.py, policy.py (decision layer), identity.py (wandaa), serve.py
-- notebooks/  train_colab, train_kaggle (shared launcher), test_model_colab
-- docs/       MODEL_SPEC.md (behaviour rules), FINDINGS.md (checkpoint analysis), MVP_ARCHITECTURE.md (build plan)
-- .github/    CI workflow (lint, syntax check, smoke test, spec compliance)
-
-## Install anywhere (clone + install)
-
-    git clone https://github.com/map-boy/sabyinyo.git
-    cd sabyinyo
-    pip install -e .                 # core: yaml, huggingface_hub, tokenizers
-    pip install -e ".[finetune]"     # Path C: transformers, peft, datasets, bitsandbytes
-    pip install -e ".[pretrain]"     # Path A: datasets, sentencepiece
-
-`pyproject.toml` deliberately does **not** pin torch: Colab and Kaggle ship a
-CUDA-matched torch build, and letting pip resolve `torch` would replace it and
-break CUDA. Install torch from the platform first, then `pip install -e .`.
-
-## CI
-
-Every push runs automatically via GitHub Actions: Python syntax validation, lint (ruff), a model forward-pass smoke test, and the spec-compliance suite for the decision layer.
-
-Check status: https://github.com/map-boy/sabyinyo/actions
-
-## Training
-
-Local dev and CI have no GPU. Training runs on Colab or Kaggle, and a run
-started on one **resumes on the other** — checkpoints (weights + optimizer +
-scheduler + step + RNG + config) are pushed to the HF model repo, so opening
-either notebook fresh continues from the last checkpoint:
-
-- `notebooks/train_colab.ipynb` — clone, then `training.launch.launch()`
-- `notebooks/train_kaggle.ipynb` — same launcher, Kaggle secrets + /kaggle/working
-
-Both call one platform-agnostic launcher (`training/launch.py`): clone →
-install → read secrets (Colab userdata / Kaggle Secrets / env) → resume-check →
-train. Fine-tune settings live in `configs/finetune_config.yaml`.
-
-Model checkpoints: https://huggingface.co/map-boy/sabyinyo-codegen
+Checkpoints: https://huggingface.co/map-boy/sabyinyo-codegen
 Datasets: https://huggingface.co/datasets/map-boy/sabyinyo-data
+CI: https://github.com/map-boy/sabyinyo/actions
 
-## Testing a checkpoint
+---
 
-Run the full suite against a checkpoint on the Hub:
+## 0. Mission and how to work (read first, agent)
 
-    PYTHONPATH=. python eval/run_eval.py --data-dir /content/data --checkpoint latest
+Goal: a model that writes the code the owner wants, in the owner's style, under the owner's rules. The rules are not buried in code: they are files in `rules/` that the owner edits. Your job is to turn those rules into data, training runs and eval results, and to log everything.
 
-It downloads the checkpoint, scores held-out perplexity against three baselines
-(uniform-random, a unigram table, and an untrained model of the same shape),
-runs structural diagnostics, generates samples, and exits non-zero if any check
-fails. `notebooks/test_model_colab.ipynb` walks through the same thing
-interactively in Colab, with the secrets wiring and a loss-vs-step curve.
+Read in order: this README, `rules/rules.yaml` and the rule files, `docs/RUNS.md` (last 3 runs), `docs/MODEL_SPEC.md`, `configs/finetune_config.yaml`.
 
-Required Colab secrets: `hug_read`, `KAGGLE_USERNAME`, `KAGGLE_KEY`
-(`HF_TOKEN_WRITE` only for pushing checkpoints).
+Working method:
+- Evidence first. You cannot see the owner's machine; terminal output is the only source of facts. Run one read-only scan that batches many probes, then one patch built from what it showed.
+- Back up every file you edit to `backups/<timestamp>/`. Write scan output to `recon/`. Never put these in the repo root.
+- One change per training run. Log every run in `docs/RUNS.md`.
+- Prefer small diffs. Do not refactor `training/` or `model/` while debugging a run.
 
-## Model behaviour
+## 1. Hard guardrails
 
-`docs/MODEL_SPEC.md` is the rulebook: what the model (named **wandaa**) answers,
-refuses, or asks about, with the tiers ordered so conflicts resolve the same way
-every time (admin > safety > honesty > correctness > compliance > helpfulness >
-reasoning).
+- NEVER read, print, copy or commit anything in `hf-secret/` (live HF write token in `hf_token_write.txt`). Never put a token in a file, log, notebook output or commit message.
+- Never `git add .` or `git add -A`. Run `git status` and add files by path.
+- No force-push. Never delete the HF repos, datasets or checkpoints.
+- Do not weaken `rules/safety/` or the `gates:` in `rules/rules.yaml` to get a passing run. Ask the owner.
+- Ask the owner before: changing `base_model`, publishing weights as the main model, or anything that spends paid compute.
+- The local machine has no GPU. Do not try to train locally.
 
-`inference/policy.py` implements the enforceable rules as two pure functions -
-`decide(prompt)` before generation, `validate(text, decision)` after - so
-destructive commands, leaked credentials, and unparseable code are caught by
-deterministic code rather than hoped away. An authenticated admin
-(`SABYINYO_ADMIN_TOKEN`) can bypass every gate; it is off by default, never
-activated by prompt text, and audit-logged.
+## 2. Environment facts
 
-    PYTHONPATH=. python eval/behavior_eval.py --policy-only
+| Where | Facts |
+|---|---|
+| Local | Windows, PowerShell 5.1, Python 3.12, torch 2.11 CPU, transformers 5.4.0. Use for lint, tests, data tooling and the rules tool only. |
+| Kaggle | GPU is a P100 (sm_60, 16 GB): no native bf16, and Kaggle's current torch dropped sm_60 kernels. `kaggle_kernel_finetune/finetune_run.py` force-installs `torch==2.4.1` (cu121) and aligns torchvision/torchaudio before importing anything. Eager attention is forced. 4-bit is off. |
+| Resume | Checkpoints (weights, optimizer, scheduler, step, RNG, config) are pushed to the HF model repo, so a run can resume on Colab or Kaggle. |
+| Kaggle identity | kernel `mugishaalainpaisible/sabyinyo-finetune-v1`, secret dataset `mugishaalainpaisible/hf-secret` (mounted at `/kaggle/input/hf-secret`). |
 
-scores the decision layer against the spec, rule by rule, with no checkpoint
-required. It runs in CI. Drop `--policy-only` to also generate with a real
-checkpoint and measure how often the output clears the enforced rules.
+## 3. Repo map
 
-## Status
+| Path | Purpose |
+|---|---|
+| `rules/` | EDITABLE rules system (section 4). Source of truth for behaviour. |
+| `tools/build_rules.py` | Compiles rules into prompt, filters and eval checklist. |
+| `configs/` | `finetune_config.yaml` (Path C), `train_config.yaml` / `model_config.yaml` / `tokenizer_config.yaml` (Path A) |
+| `data/` | `raw/` (new samples), `processed/sft.jsonl` (training file), `scripts/` (scrape, clean, tokenize) |
+| `training/` | `finetune.py` (LoRA), `checkpointing.py`, `launch.py`, `pretrain.py`, `dpo.py` |
+| `eval/` | `run_eval.py`, `harness.py`, `behavior_eval.py` + `behavior_cases.jsonl`, `humaneval_runner.py`, `smoke_test.py` |
+| `inference/` | `generate.py`, `policy.py` (decision layer), `identity.py`, `serve.py` |
+| `kaggle_kernel_finetune/` | The kernel that runs Path C on Kaggle |
+| `kaggle_kernel/` | Legacy Path A pretrain kernel |
+| `docs/` | `MODEL_SPEC.md` (behaviour rules), `FINDINGS.md`, `MVP_ARCHITECTURE.md`, `RUNS.md` (run log) |
+| `watch_finetune.ps1` | Polls the kernel, downloads the log on failure into `kaggle_output_watch/` |
+| `archive/`, `recon/`, `backups/` | Git-ignored scratch (old Kaggle outputs, scans, patch backups) |
 
-Scaffold and CI complete. The first pretraining run (100k configured steps,
-checkpoints on the Hub) does not beat a random baseline; `docs/FINDINGS.md` has
-the analysis and the fixes, and `docs/MVP_ARCHITECTURE.md` has the plan for the
-next attempt, including cross-platform resumable fine-tuning (Path C).
+`docs/MODEL_SPEC.md` and `inference/policy.py` already hold behaviour rules. Do not duplicate them: when a rule belongs in training data, express it in `rules/` and note the link to the spec section. If the two disagree, stop and ask the owner.
 
-## License
+## 4. The rules system
 
-MIT - see LICENSE.
+A rule is one small YAML file. Four folders:
+
+- `rules/style/`: how generated code must look
+- `rules/safety/`: what the model must never produce (usually `severity: hard`)
+- `rules/stack/`: preferred languages, frameworks, dependencies
+- `rules/eval/`: checks applied to model output at eval time
+
+To add a rule: copy `rules/_template.yaml` into one of the folders, fill it in, run the build. To turn one off without deleting it, add its id to `disabled:` in `rules/rules.yaml`. To reorder, use `priority_overrides:` there.
+
+Severity:
+- `hard`: samples that violate it are dropped from training data, and any violation in eval fails the run.
+- `soft`: counted and reported, never silently dropped.
+
+Check types: `none`, `regex_forbid`, `regex_require`, `python_syntax`, `max_lines`.
+
+Commands:
+
+    python tools/build_rules.py check
+    python tools/build_rules.py build
+    python tools/build_rules.py filter data/raw/NEW.jsonl data/processed/sft.jsonl --bake-system
+
+`build` writes `rules/_compiled/system_prompt.txt`, `rules_active.json` and `eval_checklist.md`, and prints a rules hash to record in the run log. `filter` writes the kept rows to the output file and the dropped ones, with reasons, to `*.rejects.jsonl`. Output rows contain only `prompt` and `response`, which is what `finetune.py` reads.
+
+`--bake-system` prepends the compiled system prompt to every training prompt, because the current `prompt_template` has no system slot. If you use it, `inference/generate.py` must prepend the same text at inference time. Check that before enabling it, and do not change `finetune.py` for this.
+
+## 5. The training loop
+
+1. Data: write or collect samples as JSONL (`{"prompt": ..., "response": ...}`, optional `"lang"`) into `data/raw/`. Write each sample so it follows the rules; vary the tasks, do not repeat templates.
+2. `python tools/build_rules.py build`, then `filter` into `data/processed/sft.jsonl`. Read the rejects file: a high drop rate means the samples or the rule are wrong.
+3. Pre-flight: `ruff check .` and the steps in `.github/workflows/ci.yml` (that file is the canonical way to run the smoke test and spec checks).
+4. Commit by path and push, because the kernel clones from GitHub:
+
+       git add data/processed/sft.jsonl configs/finetune_config.yaml
+       git commit -m "run-NNN: <one-line change>"
+       git push
+
+5. Launch and watch:
+
+       kaggle kernels push -p kaggle_kernel_finetune
+       .\watch_finetune.ps1
+
+   On failure the script downloads the log to `kaggle_output_watch/`; read the Traceback section before changing anything.
+6. Evaluate: `python -m eval.run_eval` (entry point `sabyinyo-eval`) against the checkpoint from the HF repo. Also check generated samples against `rules/_compiled/eval_checklist.md`.
+7. Log the run in `docs/RUNS.md`, then decide: promote, retry with one named change, or abandon.
+
+## 6. Definition of done
+
+A run counts as done only if it meets the `gates:` in `rules/rules.yaml`:
+
+- loss is finite for the whole run
+- zero hard-rule violations in eval output
+- Python parse rate >= 0.95
+- behaviour cases pass rate >= 0.90 (`eval/behavior_cases.jsonl`)
+
+The owner moves the gates. You report against them.
+
+## 7. Known issues and state (verify before relying on)
+
+- `data/processed/sft.jsonl` is tiny (751 bytes, a few rows). It proves the pipeline runs and nothing more. Building real data (hundreds of rows to test, thousands to change behaviour) is the main task after the loss problem.
+- `loss=nan` appeared on every fp16 run since Kaggle's P100 host environment changed. `configs/finetune_config.yaml` is set to `precision: fp32` as a diagnostic. First task: confirm an fp32 run has finite loss. Then bisect back toward fp16 one change at a time, and log each step. Do not leave fp32 as the steady state without telling the owner.
+- Recent history is P100 compatibility work (no bf16, eager attention, 4-bit off, torch pin). Check `kaggle kernels status mugishaalainpaisible/sabyinyo-finetune-v1` and `kaggle_output_watch/sabyinyo-finetune-v1.log` for the last result before launching anything.
+- `kaggle_kernel/` and `watch.ps1` belong to the legacy Path A pretrain kernel (`codegen-train-v1`).
+
+## 8. Install (for tooling and CI)
+
+    pip install -e .                 # core: yaml, huggingface_hub, tokenizers
+    pip install -e ".[finetune]"     # transformers, peft, datasets, bitsandbytes (Linux)
+    pip install -e ".[pretrain]"     # datasets, sentencepiece
+
+`pyproject.toml` deliberately does not pin torch: Colab and Kaggle ship a CUDA-matched build and pip must not replace it.
+
+## 9. Run log
+
+Every run gets an entry in `docs/RUNS.md` (template inside): hypothesis, the single change, commit, kernel status, data and rules hash, result against the gates, decision.
+
+## 10. Roadmap and prompting
+
+- `docs/ROADMAP.md`: phases from plumbing to a verified code specialist, each with an exit gate. Work on the earliest unfinished phase only.
+- `docs/PROMPTING.md`: the prompt contract used for training data, eval tasks and real requests.

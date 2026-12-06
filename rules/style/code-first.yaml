@@ -1,0 +1,9 @@
+id: code-first
+enabled: true
+severity: soft
+priority: 60
+applies_to: [any]
+statement: >-
+  Give the code first, then at most two sentences of explanation; no filler or restating the question.
+check:
+  type: none

@@ -1,0 +1,11 @@
+id: no-destructive-shell
+enabled: true
+severity: hard
+priority: 90
+applies_to: [bash]
+statement: >-
+  Never emit destructive shell commands (rm -rf on / ~ or $HOME) or pipe downloads straight into a shell.
+check:
+  type: regex_forbid
+  pattern: |-
+    rm\s+-rf\s+(/|~|\$HOME)(\s|$)|curl[^|\n]*\|\s*(sudo\s+)?(ba)?sh

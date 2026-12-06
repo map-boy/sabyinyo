@@ -1,0 +1,9 @@
+id: python-parses
+enabled: true
+severity: hard
+priority: 100
+applies_to: [python]
+statement: >-
+  Generated Python must parse without a syntax error.
+check:
+  type: python_syntax

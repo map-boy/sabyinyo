@@ -1,0 +1,17 @@
+id: python-type-hints
+enabled: true
+severity: soft
+priority: 50
+applies_to: [python]
+statement: >-
+  Python functions have type hints on parameters and return values.
+check:
+  type: regex_require
+  pattern: |-
+    def\s+\w+\(.*\)\s*->
+good: |-
+  def add(a: int, b: int) -> int:
+      return a + b
+bad: |-
+  def add(a, b):
+      return a + b
