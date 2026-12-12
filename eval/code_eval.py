@@ -179,6 +179,7 @@ def main():
     ap.add_argument("--temperature", type=float, default=0.8)
     ap.add_argument("--max-new-tokens", type=int, default=512)
     ap.add_argument("--batch-seqs", type=int, default=48)
+    ap.add_argument("--load-in-4bit", action="store_true")
     ap.add_argument("--limit", type=int, default=None, help="tasks per language")
     ap.add_argument("--langs", default=",".join(LANGS))
     ap.add_argument("--bake-system", action="store_true",
@@ -198,7 +199,7 @@ def main():
     t0 = time.time()
     gens = generate_many(items, model=a.model, adapter=a.adapter, n=a.n,
                          temperature=a.temperature, max_new_tokens=a.max_new_tokens,
-                         batch_seqs=a.batch_seqs)
+                         batch_seqs=a.batch_seqs, load_in_4bit=a.load_in_4bit)
     t1 = time.time()
     recs = score(tasks, gens, rules)
     summary = summarize(tasks, recs)

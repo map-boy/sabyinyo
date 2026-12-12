@@ -162,19 +162,26 @@ def cmd_generate(a):
 
     from inference.batch_generate import generate_many
 
-    tok = AutoTokenizer.from_pretrained(a.teacher)
     tasks = load_tasks()
     if a.limit:
         tasks = tasks[: a.limit]
     items = []
-    for t in tasks:
-        msgs = [{"role": "system", "content": TEACHER_SYSTEM},
-                {"role": "user", "content": t["prompt"]}]
-        items.append({"key": t["id"], "text": tok.apply_chat_template(
-            msgs, tokenize=False, add_generation_prompt=True)})
-    gens = generate_many(items, model=a.teacher, n=a.n, temperature=a.temperature,
-                         greedy=True, max_new_tokens=a.max_new_tokens,
-                         batch_seqs=a.batch_seqs, load_in_4bit=a.load_in_4bit)
+    if a.student:
+        # Phase 4 (rejection-sampling fine-tuning): our own model, same prompt
+        # contract as training and inference.
+        from inference.prompt import render
+        items = [{"key": t["id"], "text": render(t["prompt"])} for t in tasks]
+    else:
+        tok = AutoTokenizer.from_pretrained(a.teacher)
+        for t in tasks:
+            msgs = [{"role": "system", "content": TEACHER_SYSTEM},
+                    {"role": "user", "content": t["prompt"]}]
+            items.append({"key": t["id"], "text": tok.apply_chat_template(
+                msgs, tokenize=False, add_generation_prompt=True)})
+    gens = generate_many(items, model=a.teacher, adapter=a.adapter, n=a.n,
+                         temperature=a.temperature, greedy=True,
+                         max_new_tokens=a.max_new_tokens, batch_seqs=a.batch_seqs,
+                         load_in_4bit=a.load_in_4bit)
     Path(a.gens).write_text(json.dumps(gens), encoding="utf-8")
     print(f"generated for {len(gens)} tasks -> {a.gens}")
 
@@ -215,9 +222,11 @@ def cmd_select(a):
 
     per = defaultdict(list)
     stats = Counter()
+    fails = defaultdict(list)
     for t, code, ok, hard, soft in results:
         stats[f"{t['lang']}:candidates"] += 1
         if not ok:
+            fails[t["id"]].append(code)
             continue
         stats[f"{t['lang']}:passing"] += 1
         if hard:
@@ -241,6 +250,18 @@ def cmd_select(a):
     with open(out, "w", encoding="utf-8") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
     out.with_name(out.stem + "_report.json").write_text(json.dumps(report, indent=1))
+    if a.pairs_out:
+        # preference pairs for training/dpo.py: a passing vs a failing answer to the same prompt
+        n_pairs = 0
+        with open(a.pairs_out, "w", encoding="utf-8") as f:
+            for tid, lst in per.items():
+                t = lst[0][3]
+                for bad in fails.get(tid, [])[:2]:
+                    f.write(json.dumps({"prompt": t["prompt"], "chosen": fence(t["lang"], lst[0][2]),
+                                        "rejected": fence(t["lang"], bad), "lang": t["lang"],
+                                        "task_id": tid}, ensure_ascii=False) + "\n")
+                    n_pairs += 1
+        print(f"pairs: {n_pairs} -> {a.pairs_out}")
     print(json.dumps(report, indent=1))
 
 
@@ -251,6 +272,9 @@ def main():
     g = sub.add_parser("generate")
     g.add_argument("--teacher", default="Qwen/Qwen2.5-Coder-7B-Instruct")
     g.add_argument("--load-in-4bit", action="store_true")
+    g.add_argument("--student", action="store_true",
+                   help="sample our own model with the prompt contract (Phase 4) instead of a chat teacher")
+    g.add_argument("--adapter", default=None)
     g.add_argument("--n", type=int, default=4)
     g.add_argument("--temperature", type=float, default=0.7)
     g.add_argument("--max-new-tokens", type=int, default=512)
@@ -264,6 +288,7 @@ def main():
     s.add_argument("--per-task-ts", type=int, default=2)
     s.add_argument("--per-task-sh", type=int, default=3)
     s.add_argument("--workers", type=int, default=8)
+    s.add_argument("--pairs-out", default=None)
     a = ap.parse_args()
     {"tasks": cmd_tasks, "generate": cmd_generate, "select": cmd_select}[a.cmd](a)
 

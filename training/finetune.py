@@ -121,9 +121,12 @@ def build_model_and_tokenizer(cfg):
         from transformers import BitsAndBytesConfig
         kwargs["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True, bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=torch.bfloat16,
+            # T4/P100 have no fast bf16: compute in the run's own precision
+            bnb_4bit_compute_dtype=torch.bfloat16 if cfg["precision"] == "bf16" else torch.float16,
             bnb_4bit_use_double_quant=True,
         )
+    if cfg["load_in_4bit"]:
+        kwargs["device_map"] = {"": 0}
     model = AutoModelForCausalLM.from_pretrained(cfg["base_model"], **kwargs)
     if cfg["load_in_4bit"]:
         model = prepare_model_for_kbit_training(model)
@@ -157,7 +160,8 @@ def main():
 
     torch.manual_seed(cfg["seed"])
     model, tok = build_model_and_tokenizer(cfg)
-    model.to(device)
+    if not cfg["load_in_4bit"]:          # 4-bit models are placed by device_map
+        model.to(device)
     if cfg["precision"] == "fp16":
         # Trainable LoRA weights must be fp32 for GradScaler (it refuses to
         # unscale fp16 grads); the frozen base stays fp16 under autocast.
