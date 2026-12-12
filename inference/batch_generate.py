@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from inference.prompt import STOP_STRINGS, cut_at_stop
@@ -62,9 +63,8 @@ def _run_batches(model, tok, device, texts, *, sample, n, temperature, top_p,
     for b in range(0, len(order), bs):
         idx = order[b:b + bs]
         enc = tok([texts[i] for i in idx], return_tensors="pt", padding=True).to(device)
-        kw = dict(  # noqa: C408
-            max_new_tokens=max_new_tokens, pad_token_id=tok.pad_token_id,
-                  eos_token_id=tok.eos_token_id, stop_strings=STOP_STRINGS, tokenizer=tok)
+        kw = {"max_new_tokens": max_new_tokens, "pad_token_id": tok.pad_token_id,
+              "eos_token_id": tok.eos_token_id, "stop_strings": STOP_STRINGS, "tokenizer": tok}
         if sample:
             kw.update(do_sample=True, temperature=temperature, top_p=top_p,
                       num_return_sequences=n)
@@ -76,7 +76,11 @@ def _run_batches(model, tok, device, texts, *, sample, n, temperature, top_p,
         dec = [cut_at_stop(t) for t in tok.batch_decode(gen, skip_special_tokens=True)]
         for j, i in enumerate(idx):
             out[i] = dec[j * per:(j + 1) * per]
-        print(f"[gen] {min(b + bs, len(order))}/{len(order)} prompts", flush=True)
+        del gen, enc
+        if device == "cuda":
+            torch.cuda.empty_cache()
+        print(f"[gen] {min(b + bs, len(order))}/{len(order)} prompts, peak rss {_rss_gb():.1f} GB",
+              flush=True)
     return out
 
 
@@ -112,36 +116,67 @@ def n_gpus():
         return 0
 
 
+def _rss_gb():
+    try:
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+    except Exception:
+        return -1.0
+
+
 def generate_many(items, *, model, adapter=None, n=5, temperature=0.8, top_p=0.95,
                   greedy=True, max_new_tokens=512, batch_seqs=48, dtype=None, seed=0,
-                  load_in_4bit=False):
+                  load_in_4bit=False, chunk_prompts=64):
+    """Run items in chunks of `chunk_prompts`, each chunk in a fresh worker
+    process (one per GPU at a time). A worker that dies (e.g. host OOM, exit -9)
+    is retried once with half the batch size; memory cannot creep across chunks
+    because every chunk starts a new process.
+    """
     gpus = n_gpus()
     dtype = dtype or ("fp16" if gpus else "fp32")
-    shards = max(1, gpus)
+    slots = max(1, gpus)
     tmp = tempfile.mkdtemp(prefix="gen_")
-    procs, outs = [], []
-    for s in range(shards):
-        spec = dict(  # noqa: C408
-            model=model, adapter=adapter, n=n, temperature=temperature, top_p=top_p,
-                    greedy=greedy, max_new_tokens=max_new_tokens, batch_seqs=batch_seqs,
-                    dtype=dtype, seed=seed + s, items=items[s::shards],
-                    load_in_4bit=load_in_4bit)
-        sp, op = os.path.join(tmp, f"spec{s}.json"), os.path.join(tmp, f"out{s}.json")
-        Path(sp).write_text(json.dumps(spec), encoding="utf-8")
-        env = dict(os.environ)
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
-        if gpus:
-            env["CUDA_VISIBLE_DEVICES"] = str(s)
-        procs.append(subprocess.Popen([sys.executable, "-m", "inference.batch_generate",
-                                       sp, op], env=env))
-        outs.append(op)
-    codes = [p.wait() for p in procs]
-    if any(codes):
-        raise RuntimeError(f"generation worker failed: exit codes {codes}")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    chunks = [items[i:i + chunk_prompts] for i in range(0, len(items), chunk_prompts)]
+    todo = [(c, batch_seqs, 0) for c in range(len(chunks))]
+    running = {}                       # slot -> (proc, chunk, batch, tries, out)
     res = {}
-    for op in outs:
-        res.update(json.loads(Path(op).read_text(encoding="utf-8")))
+    while todo or running:
+        for slot in range(slots):
+            if slot in running or not todo:
+                continue
+            c, bsz, tries = todo.pop(0)
+            spec = {"model": model, "adapter": adapter, "n": n, "temperature": temperature,
+                    "top_p": top_p, "greedy": greedy, "max_new_tokens": max_new_tokens,
+                    "batch_seqs": bsz, "dtype": dtype, "seed": seed + 1000 * tries + c,
+                    "items": chunks[c], "load_in_4bit": load_in_4bit}
+            sp, op = os.path.join(tmp, f"spec{c}.json"), os.path.join(tmp, f"out{c}.json")
+            Path(sp).write_text(json.dumps(spec), encoding="utf-8")
+            env = dict(os.environ)
+            env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+            if gpus:
+                env["CUDA_VISIBLE_DEVICES"] = str(slot)
+            print(f"[gen] chunk {c + 1}/{len(chunks)} ({len(chunks[c])} prompts) on slot {slot}",
+                  flush=True)
+            proc = subprocess.Popen([sys.executable, "-m", "inference.batch_generate", sp, op],
+                                    env=env)
+            running[slot] = (proc, c, bsz, tries, op)
+        time.sleep(2)
+        for slot, (proc, c, bsz, tries, op) in list(running.items()):
+            code = proc.poll()
+            if code is None:
+                continue
+            del running[slot]
+            if code == 0:
+                res.update(json.loads(Path(op).read_text(encoding="utf-8")))
+            elif tries == 0:
+                print(f"[gen] chunk {c + 1} failed (exit {code}); retrying with batch {max(1, bsz // 2)}",
+                      flush=True)
+                todo.append((c, max(1, bsz // 2), 1))
+            else:
+                for p_, *_ in running.values():
+                    p_.kill()
+                raise RuntimeError(f"generation chunk {c + 1} failed twice (exit {code})")
     return res
 
 
