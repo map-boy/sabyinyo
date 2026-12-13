@@ -135,7 +135,13 @@ def build_model_and_tokenizer(cfg):
         r=cfg["lora_r"], lora_alpha=cfg["lora_alpha"], lora_dropout=cfg["lora_dropout"],
         target_modules=cfg["lora_target_modules"], bias="none", task_type="CAUSAL_LM",
     )
-    return get_peft_model(model, lora), tok
+    model = get_peft_model(model, lora)
+    if cfg.get("gradient_checkpointing"):
+        # trades ~30% speed for activation memory; needed for 1024-token
+        # samples x 152k-vocab logits on a 16 GB T4
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        model.enable_input_require_grads()
+    return model, tok
 
 
 def main():

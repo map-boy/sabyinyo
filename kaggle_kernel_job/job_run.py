@@ -44,7 +44,8 @@ subprocess.run(["nvidia-smi"], check=False)
 subprocess.run([sys.executable, "-c", "import torch, transformers, peft; print('torch', torch.__version__, 'transformers', transformers.__version__, 'peft', peft.__version__, 'gpus', torch.cuda.device_count())"], check=True)
 
 env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": "/kaggle/working/repo",
-       "OUT": "/kaggle/working/out", "TOKENIZERS_PARALLELISM": "false"}
+       "OUT": "/kaggle/working/out", "TOKENIZERS_PARALLELISM": "false",
+       "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
 # TypeScript tasks run with `node --experimental-strip-types` (Node >= 22.6).
 # Always use the pip-provided Node 22 so the result does not depend on the image.
 nbin = subprocess.run([sys.executable, "-c", "import nodejs_wheel, os; print(os.path.join(os.path.dirname(nodejs_wheel.__file__), 'bin'))"],

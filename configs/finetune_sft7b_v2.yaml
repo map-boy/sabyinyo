@@ -20,6 +20,7 @@ warmup_ratio: 0.03
 weight_decay: 0.0
 batch_size: 2
 grad_accum: 8                   # effective batch 16
+gradient_checkpointing: true
 epochs: 2                       # sets max_steps from the data size
 max_steps: 0
 grad_clip: 1.0
