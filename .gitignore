@@ -18,3 +18,6 @@ archive/
 .ruff_cache/
 $PROFILE.txt
 *.log
+
+# trained adapters: uploaded to Kaggle by tools/kaggle_job.sh, not committed
+artifacts/

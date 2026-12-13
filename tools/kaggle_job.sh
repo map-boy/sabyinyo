@@ -25,6 +25,8 @@ cd "$ROOT"
 mkdir -p "$STAGE/ds/sabyinyo"
 git ls-files -co --exclude-standard -z | grep -zv -e '^hf-secret/' -e '^kaggle_output' \
   | xargs -0 -I{} cp --parents {} "$STAGE/ds/sabyinyo/"
+# trained adapters are git-ignored (large binaries) but later jobs need them
+[ -d artifacts ] && cp -r artifacts "$STAGE/ds/sabyinyo/"
 UPLOAD_STAMP="$STAMP-$(git rev-parse --short HEAD)-$RANDOM"
 echo "$UPLOAD_STAMP" > "$STAGE/ds/sabyinyo/UPLOAD_STAMP"
 cat > "$STAGE/ds/dataset-metadata.json" <<EOF

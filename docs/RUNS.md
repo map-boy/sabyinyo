@@ -19,6 +19,26 @@ Newest first. One entry per Kaggle run. Copy the template.
 - 2026-12-06: owner asked for Phases 1-5 to be run end to end. Phase 5 base: Qwen2.5-Coder-7B (Apache-2.0, 4-bit QLoRA) instead of the 3B (Qwen research license, non-commercial). Owner can veto.
 - Jobs now run on Kaggle T4 x2 (P100 retired) through `tools/kaggle_job.sh`, from the local tree uploaded as the private dataset `mugishaalainpaisible/sabyinyo-code`. They push nothing to HF.
 
+### job-006 - 2026-12-13 - Phase 3 SFT v1
+- Hypothesis: one LoRA run on Data v1 (2002 test-verified rows) beats the untouched base on dev.
+- Change vs base: SFT on Data v1 (configs/finetune_sft_v1.yaml: r=16, lr 2e-4 cosine, 2 epochs, effective batch 16, fp16 autocast with fp32 LoRA weights, EOS appended to every sample).
+- Attempts: job-004 trained on a stale 5-row dataset version (Kaggle attached the previous upload) -> upload stamps added, kernels refuse stale data; job-005 CUDA OOM at batch 4 -> batch 2 x accum 8 + gradient checkpointing (same effective batch). Neither is a recipe change.
+- Commit: 8b09d11+ (local branch claude/roadmap-p1-p5)
+- Kernel: mugishaalainpaisible/sabyinyo-job v5 (status: COMPLETE)
+- Data: data/processed/sft.jsonl, 2002 rows, rules hash 54091c6f17a4
+- Result: loss finite for all 2002 steps (0.26 at step 0, ~0.03-0.10 at the end; cosine decayed to 0). Dev split, n=5:
+
+| lang | pass@1 greedy (base -> sft_v1) | pass@5 | best-of-5 | py parse | hard viol. greedy | hard viol. samples |
+|---|---|---|---|---|---|---|
+| python | 0.524 -> 0.646 | 0.817 | 0.695 | 1.000 | 0 | 2 |
+| typescript | 0.506 -> 0.608 | 0.785 | 0.747 | - | 0 | 0 |
+| bash | 0.317 -> 0.342 | 0.506 | 0.418 | - | 0 | 0 |
+| all | 0.450 -> 0.533 | 0.704 | 0.621 | 1.000 | 0 | 2 |
+
+  Gates (greedy answers): loss finite PASS; hard violations 0 PASS; Python parse 1.00 >= 0.95 PASS; behaviour cases 49/49 (policy-only) PASS. Two temperature-0.8 samples did not parse (python-parses); reported, not hidden.
+- Decision: Phase 3 DONE (beats baseline on dev, +8.3 pass@1). Promote to Phase 4.
+- Also produced (Phase 4 input): SFT v1 sampled 8x on the 1722 training tasks; 1406 tasks solved, 2804 test-passing rows (data/raw/rft_verified.jsonl), 651 pass/fail pairs (data/raw/rft_pairs.jsonl). Adapter kept at artifacts/sft_v1 (git-ignored, uploaded with jobs).
+
 ### job-003 - 2026-12-13 - Phase 1 test baseline + Phase 2 data generation
 - Change vs job-002: generation in fresh worker processes per 64-prompt chunk.
 - Kernel: mugishaalainpaisible/sabyinyo-job v2 (status: ERROR at the last step only)
