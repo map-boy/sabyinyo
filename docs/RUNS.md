@@ -19,6 +19,27 @@ Newest first. One entry per Kaggle run. Copy the template.
 - 2026-12-06: owner asked for Phases 1-5 to be run end to end. Phase 5 base: Qwen2.5-Coder-7B (Apache-2.0, 4-bit QLoRA) instead of the 3B (Qwen research license, non-commercial). Owner can veto.
 - Jobs now run on Kaggle T4 x2 (P100 retired) through `tools/kaggle_job.sh`, from the local tree uploaded as the private dataset `mugishaalainpaisible/sabyinyo-code`. They push nothing to HF.
 
+### job-007 - 2026-12-13 - Phase 4 verification loop (RFT data + best-of-n)
+- Hypothesis: retraining on v1 + test-verified self-samples (rejection-sampling fine-tuning), plus test-time best-of-n, beats Phase 3 on the locked test set.
+- Change vs Phase 3: data only (data/processed/sft_v2.jsonl, 4022 rows = Data v1 + 2804 verified SFT-v1 samples, deduped). Same recipe (configs/finetune_sft_v2.yaml).
+- Kernel: mugishaalainpaisible/sabyinyo-job v6 (status: COMPLETE). Loss finite for 4022 steps (0.23 -> 0.05).
+- Best-of-n = sample 8, keep the first candidate that passes the examples VISIBLE in the prompt (never the hidden tests), score it on the hidden tests; falls back to the greedy answer (inference/verify.py does the same at inference time).
+
+LOCKED test split (241 tasks):
+
+| model | pass@1 greedy | pass@1 sampled | pass@n | best-of-n@1 | py parse | hard viol. greedy / samples |
+|---|---|---|---|---|---|---|
+| base 1.5B (n=5) | 0.436 | 0.325 | 0.643 | 0.577 | 0.963 | 3 / 28 |
+| sft_v1 (n=8) | 0.519 | 0.497 | 0.681 | 0.606 | 1.000 | 0 / 2 |
+| sft_v2 (n=8) | 0.519 | 0.509 | 0.705 | 0.614 | 1.000 | 0 / 1 |
+
+Per language, sft_v2 best-of-8 on test: python 0.610, typescript 0.788, bash 0.443 (greedy: 0.573 / 0.663 / 0.317).
+Dev split sft_v2: greedy 0.538, best-of-8 0.633.
+
+- Result vs exit gate: pass@1 with verification (0.614) beats Phase 3 on the locked test set (0.519 greedy; 0.606 with the same verification). Gates (greedy): loss finite, 0 hard violations, parse 1.00, behaviour 49/49: PASS.
+- Honest reading: test-time verification is the large gain (+9.5 points over plain SFT v1 answers). The RFT retraining itself is small: greedy unchanged, sampled +1.2, pass@8 +2.5, best-of-8 +0.8 (typescript and bash up, python greedy down 4.9). 1286 pass/fail pairs (data/raw/v1_pairs.jsonl, rft_pairs.jsonl) are ready for training/dpo.py; not trained here (one change per run).
+- Decision: Phase 4 DONE. Adapter: artifacts/sft_v2. Next: Phase 5 (7B) is running in parallel on sabyinyo-job2.
+
 ### job-006 - 2026-12-13 - Phase 3 SFT v1
 - Hypothesis: one LoRA run on Data v1 (2002 test-verified rows) beats the untouched base on dev.
 - Change vs base: SFT on Data v1 (configs/finetune_sft_v1.yaml: r=16, lr 2e-4 cosine, 2 epochs, effective batch 16, fp16 autocast with fp32 LoRA weights, EOS appended to every sample).
