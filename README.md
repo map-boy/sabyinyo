@@ -118,9 +118,10 @@ The owner moves the gates. You report against them.
 
 ## 7. Current state (2026-12-13; details and numbers in docs/RUNS.md)
 
-- Phases 0-4 of docs/ROADMAP.md are done; Phase 5 (Qwen2.5-Coder-7B, 4-bit QLoRA) is the latest run.
+- Phases 0-5 of docs/ROADMAP.md are done.
 - Eval suite: `eval/tasks/` (481 HumanEval / MultiPL-E tasks in Python, TypeScript, Bash; dev 240 / locked test 241), scored by execution with `python -m eval.code_eval`.
 - Locked test, 1.5B: base pass@1 0.436 -> SFT v1 0.519 -> SFT v2 + best-of-8 verification 0.614; 0 hard-rule violations and parse rate 1.00 after SFT.
+- Locked test, 7B (Phase 5, `artifacts/sft7b_v2`): pass@1 0.685 greedy, 0.718 best-of-8 (python 0.80, typescript 0.84, bash 0.51), 0 rule violations. Best model; needs a GPU.
 - Data: `data/processed/sft.jsonl` (Data v1, 2002 test-verified rows) and `sft_v2.jsonl` (4022 rows = v1 + verified self-samples). Sources and licenses: `data/LICENSES.md`.
 - GPU jobs run on Kaggle T4 x2 via `tools/kaggle_job.sh jobs/<job>.sh` (kernel `sabyinyo-job`, code shipped as the private dataset `sabyinyo-code`, nothing pushed to HF). P100 is retired; the old fp16/P100 notes no longer apply.
 - Trained adapters live in `artifacts/` (git-ignored; copies in the Kaggle dataset and kernel outputs). They are NOT published to HF: the owner decides that.
@@ -134,6 +135,9 @@ The owner moves the gates. You report against them.
         --example "fib(10) == 55" --example "fib(1) == 1"
 
 It samples up to 8 candidates from base + `artifacts/sft_v2`, runs each against your examples in a sandbox (memory, output, process and time caps; runs as `nobody` when root) and prints the first that passes. Exit code 2 means nothing passed: escalate. Works on CPU (slow, ~2-3 min) or GPU.
+
+Stronger 7B model (GPU with ~6 GB+, `pip install bitsandbytes`): add
+`--model Qwen/Qwen2.5-Coder-7B --adapter artifacts/sft7b_v2 --load-in-4bit`.
 
 ## 8. Install (for tooling and CI)
 
