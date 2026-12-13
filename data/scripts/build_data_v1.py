@@ -14,6 +14,7 @@ Sources and licenses: data/LICENSES.md. No output of a closed model is used.
 """
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -186,6 +187,55 @@ def cmd_generate(a):
     print(f"generated for {len(gens)} tasks -> {a.gens}")
 
 
+
+# ---- strip example usage (print/console.log/asserts/top-level calls) ------------
+
+USAGE_COMMENT = re.compile(r"^\s*(#|//)\s*(example|test|usage|output|driver|sample)", re.IGNORECASE)
+
+
+def _strip_python(code):
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    drop = set()
+    for node in tree.body:
+        is_main = isinstance(node, ast.If) and "__name__" in ast.unparse(node.test)
+        if isinstance(node, (ast.Expr, ast.Assert)) or is_main:
+            drop.update(range(node.lineno, node.end_lineno + 1))
+    lines = [ln for i, ln in enumerate(code.split("\n"), 1) if i not in drop]
+    return "\n".join(ln for ln in lines if not USAGE_COMMENT.match(ln))
+
+
+def _strip_ts(code):
+    out = []
+    for ln in code.split("\n"):
+        if re.match(r"^console\.\w+\(", ln) or USAGE_COMMENT.match(ln):
+            continue
+        if re.match(r"^[A-Za-z_]\w*\(.*\);?\s*(//.*)?$", ln):      # top-level call
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
+
+def _strip_bash(code):
+    out, depth = [], 0
+    for ln in code.split("\n"):
+        st = ln.strip()
+        if depth == 0:
+            keep = (st == "" or st.startswith(("#!", "set -")) or re.match(r"^(function\s+)?[A-Za-z_]\w*\s*\(\)\s*\{?", st) or st == "{" or st.startswith("#") and not USAGE_COMMENT.match(st))
+            if not keep:
+                continue
+        out.append(ln)
+        depth += ln.count("{") - ln.count("}")
+        depth = max(depth, 0)
+    return "\n".join(out)
+
+
+def strip_usage(lang, code):
+    f = {"python": _strip_python, "typescript": _strip_ts, "bash": _strip_bash}[lang]
+    return re.sub(r"\n{3,}", "\n\n", f(code)).strip()
+
 # ---- select ------------------------------------------------------------------
 
 def norm_code(code):
@@ -203,7 +253,7 @@ def cmd_select(a):
         cands = ([g["greedy"]] if g.get("greedy") else []) + g.get("samples", [])
         seen = set()
         for c in cands:
-            code = extract_code(c).strip()
+            code = strip_usage(t["lang"], extract_code(c).strip())
             h = norm_code(code)
             if not code or h in seen:
                 continue

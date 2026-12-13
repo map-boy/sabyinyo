@@ -19,6 +19,34 @@ Newest first. One entry per Kaggle run. Copy the template.
 - 2026-12-06: owner asked for Phases 1-5 to be run end to end. Phase 5 base: Qwen2.5-Coder-7B (Apache-2.0, 4-bit QLoRA) instead of the 3B (Qwen research license, non-commercial). Owner can veto.
 - Jobs now run on Kaggle T4 x2 (P100 retired) through `tools/kaggle_job.sh`, from the local tree uploaded as the private dataset `mugishaalainpaisible/sabyinyo-code`. They push nothing to HF.
 
+### job-003 - 2026-12-13 - Phase 1 test baseline + Phase 2 data generation
+- Change vs job-002: generation in fresh worker processes per 64-prompt chunk.
+- Kernel: mugishaalainpaisible/sabyinyo-job v2 (status: ERROR at the last step only)
+- Result: test baseline complete; teacher generations for all 1722 tasks (one chunk hit CUDA OOM and passed on retry at half batch). The selection step crashed decoding binary output from a candidate; it was re-run locally after fixing the runner (below).
+- Runner fixes (eval/execute.py), found while selecting: decode with errors=replace; output to 8 MiB-capped files; 1 GiB address-space cap (python/bash), 512 MB heap (node); candidates run as `nobody` with a 256-process cap and the whole process group is killed after every run (a recursive Bash candidate had fork-bombed the container).
+
+Baseline, Qwen2.5-Coder-1.5B untouched, LOCKED test split (n=5, T=0.8):
+
+| lang | tasks | pass@1 greedy | pass@1 sampled | pass@5 | best-of-5 | py parse | hard viol. (greedy) |
+|---|---|---|---|---|---|---|---|
+| python | 82 | 0.549 | 0.422 | 0.744 | 0.561 | 0.963 | 3 |
+| typescript | 80 | 0.500 | 0.355 | 0.713 | 0.775 | - | 0 |
+| bash | 79 | 0.253 | 0.192 | 0.468 | 0.392 | - | 0 |
+| all | 241 | 0.436 | 0.325 | 0.643 | 0.577 | 0.963 | 3 |
+
+Phase 1 exit: baseline table recorded (dev in job-002, test above). Phase 1 DONE.
+
+Data v1 (Phase 2): 1722 tasks (MBPP 962 py, MultiPL-E 384 ts / 376 sh; 23 dropped for overlap with eval tasks).
+Teacher Qwen2.5-Coder-7B-Instruct (4-bit), 1 greedy + 4 samples per task; example-usage lines stripped, every kept answer re-run against the hidden tests.
+
+| lang | tasks | solved | candidates passing | rows kept (cap/task) |
+|---|---|---|---|---|
+| python | 962 | 786 | 2396/3579 | 786 (1) |
+| typescript | 384 | 330 | 804/1124 | 561 (2) |
+| bash | 376 | 251 | 924/1818 | 655 (3) |
+
+`tools/build_rules.py filter`: kept 2002, dropped 0, soft violations 0 (rules hash 54091c6f17a4). Rejects reviewed: none; spot checks clean; 14 answers containing expected-output literals checked by hand (MBPP expects exact strings, not hard-coding). 635 pass/fail pairs saved (data/raw/v1_pairs.jsonl) for DPO. Licenses: data/LICENSES.md. Phase 2 DONE.
+
 ### job-002 - 2026-12-12 - Phase 1+2 (dev baseline done; failed later)
 - Hypothesis: measure the untouched base on the task suite; generate Data v1.
 - Change vs previous run: new job kernel `sabyinyo-job` (T4 x2), eval suite eval/tasks (481 tasks).
