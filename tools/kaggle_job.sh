@@ -14,7 +14,7 @@ JOB=${1:?job script, e.g. jobs/baseline.sh}
 MSG=${2:-$JOB}
 OWNER=mugishaalainpaisible
 DS=$OWNER/sabyinyo-code
-KERNEL=$OWNER/sabyinyo-job
+KERNEL=$OWNER/${KERNEL_SLUG:-sabyinyo-job}   # KERNEL_SLUG=sabyinyo-job2 runs a second job in parallel
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 STAGE=${STAGE:-$(mktemp -d)}
 STAMP=$(date -u +%Y%m%d-%H%M%S)
@@ -48,7 +48,8 @@ sleep "${DATASET_SETTLE:-180}"
 
 # --- 2. kernel ----------------------------------------------------------------
 mkdir -p "$STAGE/k"
-cp kaggle_kernel_job/kernel-metadata.json "$STAGE/k/"
+sed -e "s#mugishaalainpaisible/sabyinyo-job\"#$KERNEL\"#" -e "s#\"sabyinyo-job\"#\"${KERNEL_SLUG:-sabyinyo-job}\"#" \
+  kaggle_kernel_job/kernel-metadata.json > "$STAGE/k/kernel-metadata.json"
 sed -e "s#^JOB = .*#JOB = \"$JOB\"#" -e "s#^STAMP = .*#STAMP = \"$UPLOAD_STAMP\"#" \
   kaggle_kernel_job/job_run.py > "$STAGE/k/job_run.py"
 # Kaggle allows 2 concurrent GPU sessions per account; other projects may hold
@@ -77,5 +78,5 @@ OUTDIR=kaggle_output_job/$STAMP
 mkdir -p "$OUTDIR"
 kaggle kernels output "$KERNEL" -p "$OUTDIR" >/dev/null 2>&1 || true
 python3 -c "import json,sys; print(''.join(e.get('data','') for e in json.load(open(sys.argv[1]))))" \
-  "$OUTDIR/sabyinyo-job.log" > "$OUTDIR/log.txt" 2>/dev/null || true
+  "$OUTDIR/${KERNEL_SLUG:-sabyinyo-job}.log" > "$OUTDIR/log.txt" 2>/dev/null || true
 echo "[done] $st -> $OUTDIR"

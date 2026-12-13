@@ -21,7 +21,7 @@ weight_decay: 0.0
 batch_size: 2
 grad_accum: 8                   # effective batch 16
 gradient_checkpointing: true
-epochs: 2                       # sets max_steps from the data size
+epochs: 1                       # Phase 5: 1 epoch (7B QLoRA on T4 is ~10x slower; 2 epochs risks the 12 h kernel limit)
 max_steps: 0
 grad_clip: 1.0
 seed: 0
@@ -29,6 +29,6 @@ precision: fp16                 # T4 (sm_75): fp16 autocast, fp32 LoRA weights, 
 
 hf_repo_id: ""                  # local-only: no push, no resume
 save_every_steps: 1000000
-save_every_min: 100000
+save_every_min: 60              # safety checkpoint in case the kernel hits its time limit
 retain_checkpoints: 1
 out_dir: "/kaggle/working/out/sft7b_v2"
