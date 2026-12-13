@@ -40,9 +40,14 @@ def _load(model_name, adapter, dtype, load_in_4bit=False):
         q = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                                bnb_4bit_compute_dtype=dt, bnb_4bit_use_double_quant=True)
         model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dt, quantization_config=q,
+                                                     low_cpu_mem_usage=True,
                                                      device_map={"": 0})
     else:
-        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dt).to(device)
+        # load straight onto the GPU: a CPU copy first costs ~7 GB RAM per worker
+        # (two workers + the 7B teacher exhausted the Kaggle VM's RAM)
+        kw = {"device_map": {"": 0}} if device == "cuda" else {}
+        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dt,
+                                                     low_cpu_mem_usage=True, **kw)
     if adapter:
         from peft import PeftModel
         model = PeftModel.from_pretrained(model, adapter)

@@ -25,6 +25,8 @@ cd "$ROOT"
 mkdir -p "$STAGE/ds/sabyinyo"
 git ls-files -co --exclude-standard -z | grep -zv -e '^hf-secret/' -e '^kaggle_output' \
   | xargs -0 -I{} cp --parents {} "$STAGE/ds/sabyinyo/"
+UPLOAD_STAMP="$STAMP-$(git rev-parse --short HEAD)-$RANDOM"
+echo "$UPLOAD_STAMP" > "$STAGE/ds/sabyinyo/UPLOAD_STAMP"
 cat > "$STAGE/ds/dataset-metadata.json" <<EOF
 {"title": "sabyinyo-code", "id": "$DS", "licenses": [{"name": "other"}]}
 EOF
@@ -38,12 +40,15 @@ for _ in $(seq 60); do
   [[ "$st" == *ready* ]] && break
   sleep 10
 done
-echo "[dataset] $DS: $st"
+echo "[dataset] $DS: $st (stamp $UPLOAD_STAMP)"
+# "ready" can still mean the previous version is what kernels get; give Kaggle time
+sleep "${DATASET_SETTLE:-180}"
 
 # --- 2. kernel ----------------------------------------------------------------
 mkdir -p "$STAGE/k"
 cp kaggle_kernel_job/kernel-metadata.json "$STAGE/k/"
-sed "s#^JOB = .*#JOB = \"$JOB\"#" kaggle_kernel_job/job_run.py > "$STAGE/k/job_run.py"
+sed -e "s#^JOB = .*#JOB = \"$JOB\"#" -e "s#^STAMP = .*#STAMP = \"$UPLOAD_STAMP\"#" \
+  kaggle_kernel_job/job_run.py > "$STAGE/k/job_run.py"
 # Kaggle allows 2 concurrent GPU sessions per account; other projects may hold
 # them, so retry (never cancel someone else's session).
 for i in $(seq 120); do

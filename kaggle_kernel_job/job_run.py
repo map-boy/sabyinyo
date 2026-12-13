@@ -14,11 +14,24 @@ import subprocess
 import sys
 
 JOB = "jobs/smoke.sh"
+STAMP = ""
 
+# Kaggle can attach the PREVIOUS dataset version if the new one was still being
+# processed when the kernel was pushed; refuse to run stale code/data.
 hits = glob.glob("/kaggle/input/**/eval/code_eval.py", recursive=True)
 if not hits:
     raise SystemExit("repo not found under /kaggle/input: " + str(glob.glob("/kaggle/input/**", recursive=True)[:50]))
-src = os.path.dirname(os.path.dirname(hits[0]))
+roots = [os.path.dirname(os.path.dirname(h)) for h in hits]
+def _stamp(r):
+    try:
+        return open(os.path.join(r, "UPLOAD_STAMP")).read().strip()
+    except OSError:
+        return None
+good = [r for r in roots if not STAMP or _stamp(r) == STAMP]
+if not good:
+    print(f"STALE_DATASET: expected {STAMP}, found {[_stamp(r) for r in roots]}")
+    sys.exit(3)
+src = good[0]
 shutil.copytree(src, "/kaggle/working/repo", dirs_exist_ok=True)
 os.chdir("/kaggle/working/repo")
 os.makedirs("/kaggle/working/out", exist_ok=True)
