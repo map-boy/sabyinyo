@@ -116,12 +116,24 @@ A run counts as done only if it meets the `gates:` in `rules/rules.yaml`:
 
 The owner moves the gates. You report against them.
 
-## 7. Known issues and state (verify before relying on)
+## 7. Current state (2026-12-13; details and numbers in docs/RUNS.md)
 
-- `data/processed/sft.jsonl` is tiny (751 bytes, a few rows). It proves the pipeline runs and nothing more. Building real data (hundreds of rows to test, thousands to change behaviour) is the main task after the loss problem.
-- `loss=nan` appeared on every fp16 run since Kaggle's P100 host environment changed. `configs/finetune_config.yaml` is set to `precision: fp32` as a diagnostic. First task: confirm an fp32 run has finite loss. Then bisect back toward fp16 one change at a time, and log each step. Do not leave fp32 as the steady state without telling the owner.
-- Recent history is P100 compatibility work (no bf16, eager attention, 4-bit off, torch pin). Check `kaggle kernels status mugishaalainpaisible/sabyinyo-finetune-v1` and `kaggle_output_watch/sabyinyo-finetune-v1.log` for the last result before launching anything.
-- `kaggle_kernel/` and `watch.ps1` belong to the legacy Path A pretrain kernel (`codegen-train-v1`).
+- Phases 0-4 of docs/ROADMAP.md are done; Phase 5 (Qwen2.5-Coder-7B, 4-bit QLoRA) is the latest run.
+- Eval suite: `eval/tasks/` (481 HumanEval / MultiPL-E tasks in Python, TypeScript, Bash; dev 240 / locked test 241), scored by execution with `python -m eval.code_eval`.
+- Locked test, 1.5B: base pass@1 0.436 -> SFT v1 0.519 -> SFT v2 + best-of-8 verification 0.614; 0 hard-rule violations and parse rate 1.00 after SFT.
+- Data: `data/processed/sft.jsonl` (Data v1, 2002 test-verified rows) and `sft_v2.jsonl` (4022 rows = v1 + verified self-samples). Sources and licenses: `data/LICENSES.md`.
+- GPU jobs run on Kaggle T4 x2 via `tools/kaggle_job.sh jobs/<job>.sh` (kernel `sabyinyo-job`, code shipped as the private dataset `sabyinyo-code`, nothing pushed to HF). P100 is retired; the old fp16/P100 notes no longer apply.
+- Trained adapters live in `artifacts/` (git-ignored; copies in the Kaggle dataset and kernel outputs). They are NOT published to HF: the owner decides that.
+- `kaggle_kernel/`, `kaggle_kernel_finetune/`, `watch*.ps1` are the legacy paths.
+
+### Use the model (MVP)
+
+    python -m inference.cli --lang python \
+        --task "Return the n-th Fibonacci number (fib(0) = 0)." \
+        --signature "def fib(n: int) -> int" \
+        --example "fib(10) == 55" --example "fib(1) == 1"
+
+It samples up to 8 candidates from base + `artifacts/sft_v2`, runs each against your examples in a sandbox (memory, output, process and time caps; runs as `nobody` when root) and prints the first that passes. Exit code 2 means nothing passed: escalate. Works on CPU (slow, ~2-3 min) or GPU.
 
 ## 8. Install (for tooling and CI)
 
