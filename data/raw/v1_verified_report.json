@@ -1,0 +1,25 @@
+{
+ "tasks": {
+  "python": 962,
+  "typescript": 384,
+  "bash": 376
+ },
+ "tasks_solved": {
+  "python": 786,
+  "typescript": 330,
+  "bash": 251
+ },
+ "rows": {
+  "python": 786,
+  "typescript": 561,
+  "bash": 655
+ },
+ "stats": {
+  "python:candidates": 3579,
+  "python:passing": 2396,
+  "typescript:candidates": 1124,
+  "typescript:passing": 804,
+  "bash:candidates": 1818,
+  "bash:passing": 924
+ }
+}

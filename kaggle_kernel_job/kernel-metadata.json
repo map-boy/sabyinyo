@@ -1,0 +1,13 @@
+{
+  "id": "mugishaalainpaisible/sabyinyo-job",
+  "title": "sabyinyo-job",
+  "code_file": "job_run.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": ["mugishaalainpaisible/sabyinyo-code"],
+  "competition_sources": [],
+  "kernel_sources": []
+}

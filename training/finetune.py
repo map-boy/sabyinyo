@@ -63,7 +63,10 @@ def build_dataset(cfg, tokenizer):
         prompt = tmpl.split("{response}")[0].format(prompt=row["prompt"], response="")
         full = tmpl.format(prompt=row["prompt"], response=row["response"])
         p_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
-        f_ids = tokenizer(full, add_special_tokens=False)["input_ids"][:max_len]
+        # end every sample with EOS so the model learns to stop after the answer
+        # (without it, generations run on into an invented next "<|user|>" turn)
+        f_ids = (tokenizer(full, add_special_tokens=False)["input_ids"]
+                 + [tokenizer.eos_token_id])[:max_len]
         labels = list(f_ids)
         for i in range(min(len(p_ids), len(labels))):
             labels[i] = -100                       # mask the prompt
@@ -118,9 +121,12 @@ def build_model_and_tokenizer(cfg):
         from transformers import BitsAndBytesConfig
         kwargs["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True, bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=torch.bfloat16,
+            # T4/P100 have no fast bf16: compute in the run's own precision
+            bnb_4bit_compute_dtype=torch.bfloat16 if cfg["precision"] == "bf16" else torch.float16,
             bnb_4bit_use_double_quant=True,
         )
+    if cfg["load_in_4bit"]:
+        kwargs["device_map"] = {"": 0}
     model = AutoModelForCausalLM.from_pretrained(cfg["base_model"], **kwargs)
     if cfg["load_in_4bit"]:
         model = prepare_model_for_kbit_training(model)
@@ -129,7 +135,13 @@ def build_model_and_tokenizer(cfg):
         r=cfg["lora_r"], lora_alpha=cfg["lora_alpha"], lora_dropout=cfg["lora_dropout"],
         target_modules=cfg["lora_target_modules"], bias="none", task_type="CAUSAL_LM",
     )
-    return get_peft_model(model, lora), tok
+    model = get_peft_model(model, lora)
+    if cfg.get("gradient_checkpointing"):
+        # trades ~30% speed for activation memory; needed for 1024-token
+        # samples x 152k-vocab logits on a 16 GB T4
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        model.enable_input_require_grads()
+    return model, tok
 
 
 def main():
@@ -146,13 +158,22 @@ def main():
     cfg = load_config(args.config)
     if args.out_dir:
         cfg["out_dir"] = args.out_dir
-    token = hf_token()
+    repo_id = cfg.get("hf_repo_id") or None
+    # hf_repo_id empty -> local-only run (Kaggle job kernel): checkpoints stay in
+    # out_dir, nothing is pushed or resumed, and no write token is needed.
+    token = hf_token() if repo_id else None
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    repo_id = cfg["hf_repo_id"]
 
     torch.manual_seed(cfg["seed"])
     model, tok = build_model_and_tokenizer(cfg)
-    model.to(device)
+    if not cfg["load_in_4bit"]:          # 4-bit models are placed by device_map
+        model.to(device)
+    if cfg["precision"] == "fp16":
+        # Trainable LoRA weights must be fp32 for GradScaler (it refuses to
+        # unscale fp16 grads); the frozen base stays fp16 under autocast.
+        for p in model.parameters():
+            if p.requires_grad:
+                p.data = p.data.float()
 
     # DIAGNOSTIC (temporary): loss=nan reproduces identically in fp16 and
     # fp32, with a fresh (non-resumed) model, ruling out precision, attn
@@ -176,20 +197,26 @@ def main():
     # every op runs at full precision and both are disabled outright.
     use_amp = cfg["precision"] not in ("bf16", "fp32") and device == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
-    total = cfg["max_steps"]
-    warmup = int(cfg["warmup_ratio"] * total)
+    if cfg.get("epochs"):
+        cfg["max_steps"] = int(cfg["epochs"] * len(loader))
+    total = cfg["max_steps"]                       # micro-batches
+    # the scheduler steps once per optimizer step, i.e. every grad_accum
+    # micro-batches; size warmup/decay in optimizer steps so the cosine
+    # actually reaches its end (previously it was sized in micro-batches).
+    opt_total = max(1, total // cfg["grad_accum"])
+    warmup = int(cfg["warmup_ratio"] * opt_total)
 
     def lr_lambda(s):
         if s < warmup:
             return s / max(1, warmup)
-        prog = (s - warmup) / max(1, total - warmup)
+        prog = (s - warmup) / max(1, opt_total - warmup)
         return 0.5 * (1 + math.cos(math.pi * min(1.0, prog)))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
     # --- resume-on-startup ------------------------------------------------
     start_step = 0
-    if not args.no_resume:
+    if not args.no_resume and repo_id:
         latest = ckpt.find_latest_step(repo_id, token)
         if latest is not None:
             print(f"[resume] found checkpoint at step {latest}; restoring")
@@ -215,8 +242,9 @@ def main():
         ckpt.save_training_state(d, model=model, optimizer=optimizer,
                                  scheduler=scheduler, step=step, epoch=0,
                                  config=cfg, is_peft=True)
-        ckpt.push_checkpoint(d, repo_id=repo_id, token=token, step=step,
-                             retain=cfg["retain_checkpoints"])
+        if repo_id:
+            ckpt.push_checkpoint(d, repo_id=repo_id, token=token, step=step,
+                                 retain=cfg["retain_checkpoints"])
 
     import time as _t
     model.train()
